@@ -1,28 +1,12 @@
-"""Standup Alibi Sprint entry generator.
+#!/usr/bin/env python3
+"""Entry writer for the make.fun bounty "Standup Alibi Sprint".
 
-Writes the one-line standup excuse to ``entry.txt`` inside
-``$MAKEFUN_OUTPUT_DIR`` and verifies the output by reading it back.
+Writes the one-line entry to $MAKEFUN_OUTPUT_DIR/entry.txt (default
+/output), with no trailing newline, then reads the file back and
+verifies it against the gate: exact match, 1-180 characters, a single
+line, and not whitespace-only. Exits non-zero on any mismatch.
 
-The entry:
-    "I missed standup because my smart speaker heard 'stand up' as a
-    command and raised my desk, my chair, and my blood pressure instead."
-
-Why it fits the judge brief (in criteria order):
-  1. One-line excuse for missing the morning standup.
-  2. Unexpected twist in the final clause -- the speaker takes
-     "stand up" literally and raises the desk and the chair instead
-     of the person, yet it sounds like something a real person
-     would say.
-  3. Lands in a single breath, payoff inside the same sentence.
-  4. Specific and concrete: smart speaker, desk, chair, blood
-     pressure.
-  5. Fresh wording, no overused excuse ("traffic", "alarm didn't
-     ring").
-
-Usage:
-    MAKEFUN_OUTPUT_DIR=/path/to/output python3 main.py
-
-The output directory is created if it does not exist yet.
+Standard library only.
 """
 
 import os
@@ -33,56 +17,60 @@ ENTRY = (
     "command and raised my desk, my chair, and my blood pressure instead."
 )
 
-MIN_LENGTH = 1
-MAX_LENGTH = 180
+MIN_CHARS = 1
+MAX_CHARS = 180
 
 
 def fail(message):
-    """Print an error to stderr and exit non-zero."""
-    print("error: " + message, file=sys.stderr)
-    sys.exit(1)
+    print(f"error: {message}", file=sys.stderr)
+    return 1
 
 
 def main():
-    output_dir = os.environ.get("MAKEFUN_OUTPUT_DIR")
-    if not output_dir:
-        fail("MAKEFUN_OUTPUT_DIR is not set")
-
-    # Create the output directory if it does not exist yet, so the
-    # program works with a fresh (not yet created) output path.
+    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
     try:
-        os.makedirs(output_dir, exist_ok=True)
+        os.makedirs(out_dir, exist_ok=True)
     except OSError as exc:
-        fail("cannot create MAKEFUN_OUTPUT_DIR %s: %s" % (output_dir, exc))
-    if not os.path.isdir(output_dir):
-        fail("MAKEFUN_OUTPUT_DIR is not a directory: %s" % output_dir)
+        return fail(f"cannot create output directory {out_dir!r}: {exc}")
 
-    entry_path = os.path.join(output_dir, "entry.txt")
+    out_path = os.path.join(out_dir, "entry.txt")
+    try:
+        with open(out_path, "w", encoding="utf-8", newline="") as handle:
+            handle.write(ENTRY)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except OSError as exc:
+        return fail(f"cannot write {out_path!r}: {exc}")
 
-    # Write the entry with no trailing newline.
-    with open(entry_path, "w", encoding="utf-8", newline="") as handle:
-        handle.write(ENTRY)
+    expected_bytes = len(ENTRY.encode("utf-8"))
+    try:
+        actual_bytes = os.path.getsize(out_path)
+    except OSError as exc:
+        return fail(f"cannot stat {out_path!r}: {exc}")
+    if actual_bytes != expected_bytes:
+        return fail(
+            f"file is {actual_bytes} bytes on disk, expected {expected_bytes}"
+        )
 
-    # Read back and verify the written file.
-    with open(entry_path, "r", encoding="utf-8", newline="") as handle:
-        written = handle.read()
+    try:
+        with open(out_path, "r", encoding="utf-8", newline="") as handle:
+            written = handle.read()
+    except OSError as exc:
+        return fail(f"cannot read back {out_path!r}: {exc}")
 
     if written != ENTRY:
-        fail("entry.txt content does not match the expected entry")
-    if not MIN_LENGTH <= len(written) <= MAX_LENGTH:
-        fail(
-            "entry must be %d-%d characters, got %d"
-            % (MIN_LENGTH, MAX_LENGTH, len(written))
+        return fail("file content does not match the entry text exactly")
+    if not (MIN_CHARS <= len(written) <= MAX_CHARS):
+        return fail(
+            f"entry length {len(written)} outside {MIN_CHARS}-{MAX_CHARS} characters"
         )
-    if not written.strip():
-        fail("entry must not be whitespace-only")
     if "\n" in written or "\r" in written:
-        fail("entry must be a single line")
-    if written.endswith("\n"):
-        fail("entry must not end with a trailing newline")
+        return fail("entry must be a single line")
+    if not written.strip():
+        return fail("entry must not be whitespace-only")
 
-    print("wrote %s (%d characters)" % (entry_path, len(written)))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
